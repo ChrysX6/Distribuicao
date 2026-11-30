@@ -3,9 +3,45 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
 <title>Controle de Distribuição de Lucros - Águia Contab</title>
-<script src="script.js"></script>
-<link rel="stylesheet" href="styles.css">
+<style>
+  :root { --navy:#090950; --gold:#BF932C; --bg:#f4f5f9; --line:#e2e4ee; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background:var(--bg); color:#1c1c2e; }
+  header { background:var(--navy); color:#fff; padding:16px 24px; display:flex; align-items:center; gap:16px; flex-wrap:wrap; }
+  header img { height:52px; background:#fff; border-radius:8px; padding:4px; }
+  header h1 { font-size:1.2rem; margin:0; }
+  header small { color:var(--gold); font-weight:600; }
+  main { max-width:1100px; margin:24px auto; padding:0 16px; }
+  .toolbar { display:flex; gap:12px; align-items:center; flex-wrap:wrap; margin-bottom:16px; }
+  select, input { padding:9px 10px; border:1px solid #c9cce0; border-radius:8px; font-size:.95rem; }
+  input[readonly] { background:#f0f1f7; }
+  button { padding:9px 16px; border:0; border-radius:8px; cursor:pointer; font-weight:600; font-size:.9rem; }
+  .btn-gold { background:var(--gold); color:#fff; }
+  .btn-navy { background:var(--navy); color:#fff; }
+  .btn-light { background:#fff; border:1px solid #c9cce0; color:var(--navy); }
+  .btn-danger { background:#b3261e; color:#fff; }
+  .card { background:#fff; border-radius:12px; box-shadow:0 2px 10px rgba(9,9,80,.08); overflow:hidden; }
+  table { width:100%; border-collapse:collapse; }
+  th { background:var(--navy); color:#fff; text-align:left; padding:12px; font-size:.8rem; text-transform:uppercase; letter-spacing:.03em; }
+  td { padding:11px 12px; border-bottom:1px solid var(--line); font-size:.95rem; }
+  .num { text-align:right; white-space:nowrap; }
+  tfoot td { font-weight:700; background:#fbf7ee; border-top:2px solid var(--gold); }
+  .acoes button { padding:5px 10px; font-size:.8rem; margin-left:4px; }
+  .vazio, .status { text-align:center; color:#666; padding:24px; }
+  .overlay { position:fixed; inset:0; background:rgba(9,9,80,.55); display:none; align-items:center; justify-content:center; padding:16px; }
+  .overlay.ativo { display:flex; }
+  .modal { background:#fff; border-radius:12px; padding:24px; width:100%; max-width:440px; }
+  .modal h2 { margin:0 0 16px; color:var(--navy); font-size:1.1rem; }
+  .campo { display:flex; flex-direction:column; gap:4px; margin-bottom:12px; }
+  .campo label { font-size:.85rem; font-weight:600; color:var(--navy); }
+  .campo input, .campo select { width:100%; }
+  .linha-empresa { display:flex; gap:8px; align-items:flex-end; }
+  .linha-empresa select { flex:1; }
+  .botoes { display:flex; justify-content:flex-end; gap:8px; margin-top:8px; }
+  @media (max-width:640px) { th, td { padding:8px; font-size:.85rem; } .oculto-m { display:none; } }
+</style>
 </head>
 <body>
 
@@ -20,7 +56,9 @@
 <main>
   <div class="toolbar">
     <select id="mes"></select>
-    <button class="btn-navy" onclick="abrirNovo()">+ Novo lançamento</button>
+    <select id="filtro-empresa"></select>
+    <button class="btn-navy" onclick="abrirNovo()">+ Lançamento</button>
+    <button class="btn-light" onclick="abrirNovaEmpresa()">+ Empresa</button>
     <span id="status" class="status"></span>
   </div>
 
@@ -38,7 +76,7 @@
       <tbody id="corpo"></tbody>
       <tfoot>
         <tr>
-          <td colspan="3">Total do mês</td>
+          <td colspan="3">Total</td>
           <td class="num" id="total">R$ 0,00</td>
           <td></td>
         </tr>
@@ -47,11 +85,17 @@
   </div>
 </main>
 
+<!-- Modal de lançamento -->
 <div class="overlay" id="overlay">
   <form class="modal" id="form" onsubmit="salvar(event)">
     <h2 id="modal-titulo">Novo lançamento</h2>
-    <div class="campo"><label>Empresa</label><input id="f-empresa" required></div>
-    <div class="campo"><label>CNPJ</label><input id="f-cnpj" required placeholder="00.000.000/0000-00"></div>
+    <div class="campo">
+      <label>Empresa</label>
+      <div class="linha-empresa">
+        <select id="f-empresa" required onchange="preencherCnpj()"></select>
+      </div>
+    </div>
+    <div class="campo"><label>CNPJ</label><input id="f-cnpj" readonly></div>
     <div class="campo"><label>Sócio</label><input id="f-socio" required></div>
     <div class="campo"><label>Distribuição (R$)</label><input id="f-valor" type="number" step="0.01" min="0" required></div>
     <div class="botoes">
@@ -61,5 +105,199 @@
   </form>
 </div>
 
+<!-- Modal de nova empresa -->
+<div class="overlay" id="overlay-empresa">
+  <form class="modal" onsubmit="salvarEmpresa(event)">
+    <h2>Nova empresa</h2>
+    <div class="campo"><label>Nome da empresa</label><input id="e-nome" required></div>
+    <div class="campo"><label>CNPJ</label><input id="e-cnpj" required placeholder="00.000.000/0000-00"></div>
+    <div class="botoes">
+      <button type="button" class="btn-light" onclick="fecharModalEmpresa()">Cancelar</button>
+      <button type="submit" class="btn-gold">Salvar</button>
+    </div>
+  </form>
+</div>
+
+<script>
+  const API_URL = 'https://script.google.com/macros/s/AKfycbxwPzOy4cgNVX-AOBRjBP_66RNhm6LR8gRp1Pct26sArE2v4rqZBX-pWutzVOPLZPA/exec';
+  const MESES = ['Jan','Fev','Mar','Abr','Mai','Jun','Jul','Ago','Set','Out','Nov','Dez'];
+  let linhas = [];
+  let empresas = [];
+  let editandoId = null;
+
+  const $ = id => document.getElementById(id);
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const brl = v => Number(v || 0).toLocaleString('pt-BR', { style:'currency', currency:'BRL' });
+
+  function gerarMeses() {
+    const sel = $('mes');
+    const hoje = new Date();
+    const fim = new Date(hoje.getFullYear() + 1, 11, 1);
+    let d = new Date(2026, 9, 1);
+    while (d <= fim) {
+      const o = document.createElement('option');
+      o.value = `${String(d.getMonth() + 1).padStart(2, '0')}-${d.getFullYear()}`;
+      o.textContent = `${MESES[d.getMonth()]}/${d.getFullYear()}`;
+      sel.appendChild(o);
+      d = new Date(d.getFullYear(), d.getMonth() + 1, 1);
+    }
+    const atual = `${String(hoje.getMonth() + 1).padStart(2, '0')}-${hoje.getFullYear()}`;
+    sel.value = [...sel.options].some(o => o.value === atual) ? atual : '10-2026';
+  }
+
+  async function carregarEmpresas() {
+    const r = await fetch(`${API_URL}?acao=empresas`);
+    const j = await r.json();
+    if (!j.ok) throw new Error(j.erro);
+    empresas = j.empresas;
+    preencherEmpresas();
+  }
+
+  function preencherEmpresas() {
+    const filtro = $('filtro-empresa');
+    const atualFiltro = filtro.value;
+    filtro.innerHTML = '<option value="">Todas as empresas</option>' +
+      empresas.map(e => `<option value="${esc(e.nome)}">${esc(e.nome)}</option>`).join('');
+    filtro.value = atualFiltro;
+
+    $('f-empresa').innerHTML = '<option value="">Selecione a empresa...</option>' +
+      empresas.map(e => `<option value="${esc(e.nome)}">${esc(e.nome)}</option>`).join('');
+  }
+
+  function preencherCnpj() {
+    const emp = empresas.find(e => e.nome === $('f-empresa').value);
+    $('f-cnpj').value = emp ? emp.cnpj : '';
+  }
+
+  async function carregar() {
+    if (!$('mes').value) return;
+    $('status').textContent = 'Carregando...';
+    try {
+      const r = await fetch(`${API_URL}?acao=listar&mes=${encodeURIComponent($('mes').value)}`);
+      const j = await r.json();
+      if (!j.ok) throw new Error(j.erro);
+      linhas = j.linhas;
+      render();
+      $('status').textContent = '';
+    } catch (e) {
+      $('status').textContent = 'Erro ao carregar: ' + e.message;
+    }
+  }
+
+  function render() {
+    const filtro = $('filtro-empresa').value;
+    const lista = filtro ? linhas.filter(l => l.empresa === filtro) : linhas;
+    $('corpo').innerHTML = lista.length
+      ? lista.map(l => `<tr>
+          <td>${esc(l.empresa)}</td>
+          <td class="oculto-m">${esc(l.cnpj)}</td>
+          <td>${esc(l.socio)}</td>
+          <td class="num">${brl(l.valor)}</td>
+          <td class="num acoes">
+            <button class="btn-light" onclick="abrirEditar('${l.id}')">Editar</button>
+            <button class="btn-danger" onclick="excluir('${l.id}')">Excluir</button>
+          </td></tr>`).join('')
+      : '<tr><td colspan="5" class="vazio">Nenhum lançamento neste filtro.</td></tr>';
+    $('total').textContent = brl(lista.reduce((s, l) => s + Number(l.valor || 0), 0));
+  }
+
+  async function enviar(payload) {
+    const r = await fetch(API_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({ ...payload, mes: $('mes').value })
+    });
+    const j = await r.json();
+    if (!j.ok) throw new Error(j.erro || 'Falha na operação');
+    return j;
+  }
+
+  function abrirNovo() {
+    editandoId = null;
+    $('modal-titulo').textContent = 'Novo lançamento';
+    $('f-empresa').value = '';
+    $('f-cnpj').value = '';
+    $('f-socio').value = '';
+    $('f-valor').value = '';
+    $('overlay').classList.add('ativo');
+  }
+
+  function abrirEditar(id) {
+    const l = linhas.find(x => x.id === id);
+    editandoId = id;
+    $('modal-titulo').textContent = 'Editar lançamento';
+    $('f-empresa').value = l.empresa;
+    $('f-cnpj').value = l.cnpj;
+    $('f-socio').value = l.socio;
+    $('f-valor').value = l.valor;
+    $('overlay').classList.add('ativo');
+  }
+
+  function fecharModal() { $('overlay').classList.remove('ativo'); }
+
+  async function salvar(ev) {
+    ev.preventDefault();
+    const emp = empresas.find(e => e.nome === $('f-empresa').value);
+    if (!emp) { alert('Selecione uma empresa.'); return; }
+    const dados = {
+      empresa: emp.nome,
+      cnpj: emp.cnpj,
+      socio: $('f-socio').value.trim(),
+      valor: Number($('f-valor').value)
+    };
+    try {
+      if (editandoId) await enviar({ acao: 'editar', dados: { ...dados, id: editandoId } });
+      else await enviar({ acao: 'criar', dados });
+      fecharModal();
+      await carregar();
+    } catch (e) {
+      alert('Erro: ' + e.message);
+    }
+  }
+
+  async function excluir(id) {
+    if (!confirm('Excluir este lançamento?')) return;
+    try {
+      await enviar({ acao: 'excluir', id });
+      await carregar();
+    } catch (e) {
+      alert('Erro: ' + e.message);
+    }
+  }
+
+  function abrirNovaEmpresa() {
+    $('e-nome').value = '';
+    $('e-cnpj').value = '';
+    $('overlay-empresa').classList.add('ativo');
+  }
+
+  function fecharModalEmpresa() { $('overlay-empresa').classList.remove('ativo'); }
+
+  async function salvarEmpresa(ev) {
+    ev.preventDefault();
+    const dados = { nome: $('e-nome').value.trim(), cnpj: $('e-cnpj').value.trim() };
+    try {
+      await enviar({ acao: 'criarEmpresa', dados });
+      fecharModalEmpresa();
+      await carregarEmpresas();
+      $('f-empresa').value = dados.nome;
+      preencherCnpj();
+    } catch (e) {
+      alert('Erro: ' + e.message);
+    }
+  }
+
+  document.addEventListener('DOMContentLoaded', async () => {
+    gerarMeses();
+    $('mes').onchange = carregar;
+    $('filtro-empresa').onchange = render;
+    try {
+      await carregarEmpresas();
+    } catch (e) {
+      $('status').textContent = 'Erro ao carregar empresas: ' + e.message;
+    }
+    await carregar();
+  });
+</script>
 </body>
 </html>
