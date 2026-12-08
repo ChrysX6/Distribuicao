@@ -59,6 +59,9 @@
     <select id="filtro-empresa"></select>
     <button class="btn-navy" onclick="abrirNovo()">+ Lançamento</button>
     <button class="btn-light" onclick="abrirNovaEmpresa()">+ Empresa</button>
+    <button class="btn-light" onclick="exportarCSV()">Exportar CSV</button>
+    <button class="btn-light" onclick="document.getElementById('arquivo').click()">Importar CSV</button>
+    <input type="file" id="arquivo" accept=".csv,text/csv" hidden onchange="importarCSV(event)">
     <span id="status" class="status"></span>
   </div>
 
@@ -284,6 +287,123 @@
       preencherCnpj();
     } catch (e) {
       alert('Erro: ' + e.message);
+    }
+  }
+
+  // ---------- CSV: exportar ----------
+
+  function exportarCSV() {
+    if (!linhas.length) { alert('Nenhum lançamento neste mês.'); return; }
+
+    const campo = v => {
+      const s = String(v ?? '');
+      return /[;"\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+    };
+    const cabecalho = ['Empresa', 'CNPJ', 'Sócio', 'Distribuição (R$)'].join(';');
+    const corpo = linhas.map(l => [
+      l.empresa,
+      l.cnpj,
+      l.socio,
+      Number(l.valor).toFixed(2).replace('.', ',')
+    ].map(campo).join(';'));
+
+    const conteudo = '\uFEFF' + [cabecalho, ...corpo].join('\r\n');
+    const blob = new Blob([conteudo], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `distribuicao-${$('mes').value}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
+  // ---------- CSV: importar ----------
+
+  function parseCSV(texto, sep) {
+    const resultado = [];
+    let linha = [];
+    let campo = '';
+    let entreAspas = false;
+
+    for (let i = 0; i < texto.length; i++) {
+      const c = texto[i];
+      if (entreAspas) {
+        if (c === '"') {
+          if (texto[i + 1] === '"') { campo += '"'; i++; }
+          else entreAspas = false;
+        } else {
+          campo += c;
+        }
+      } else if (c === '"') {
+        entreAspas = true;
+      } else if (c === sep) {
+        linha.push(campo);
+        campo = '';
+      } else if (c === '\n' || c === '\r') {
+        if (c === '\r' && texto[i + 1] === '\n') i++;
+        linha.push(campo);
+        resultado.push(linha);
+        linha = [];
+        campo = '';
+      } else {
+        campo += c;
+      }
+    }
+    if (campo || linha.length) { linha.push(campo); resultado.push(linha); }
+    return resultado.filter(l => l.some(c => c.trim() !== ''));
+  }
+
+  function lerValor(v) {
+    let s = String(v ?? '').replace(/R\$/g, '').replace(/\s/g, '');
+    if (s.includes(',')) s = s.replace(/\./g, '').replace(',', '.');
+    return Number(s) || 0;
+  }
+
+  async function importarCSV(ev) {
+    const file = ev.target.files[0];
+    ev.target.value = '';
+    if (!file) return;
+
+    try {
+      const texto = (await file.text()).replace(/^\uFEFF/, '');
+      const primeiraLinha = texto.split(/\r?\n/)[0];
+      const sep = primeiraLinha.split(';').length >= primeiraLinha.split(',').length ? ';' : ',';
+
+      const [cab, ...dados] = parseCSV(texto, sep);
+      const idx = nome => cab.findIndex(h => h.trim().toLowerCase() === nome.toLowerCase());
+      const iEmp = idx('Empresa');
+      const iCnpj = idx('CNPJ');
+      const iSocio = idx('Sócio');
+      const iValor = idx('Distribuição (R$)');
+
+      if ([iEmp, iSocio, iValor].includes(-1)) {
+        alert('O arquivo precisa ter as colunas: Empresa, CNPJ, Sócio e Distribuição (R$).');
+        return;
+      }
+
+      const itens = dados.map(r => {
+        let cnpj = iCnpj >= 0 ? (r[iCnpj] || '').replace(/\D/g, '') : '';
+        if (cnpj && cnpj.length < 14) cnpj = cnpj.padStart(14, '0');
+        return {
+          empresa: (r[iEmp] || '').trim(),
+          cnpj,
+          socio: (r[iSocio] || '').trim(),
+          valor: lerValor(r[iValor])
+        };
+      }).filter(i => i.empresa && i.socio && i.valor > 0);
+
+      if (!itens.length) { alert('Nenhum lançamento válido encontrado no arquivo.'); return; }
+      if (!confirm(`Importar ${itens.length} lançamento(s) para ${$('mes').selectedOptions[0].textContent}?`)) return;
+
+      $('status').textContent = 'Importando...';
+      const r = await enviar({ acao: 'importar', itens });
+      alert(`${r.lancamentos} lançamento(s) importado(s).` +
+        (r.empresasNovas ? `\n${r.empresasNovas} empresa(s) nova(s) cadastrada(s).` : ''));
+      await carregarEmpresas();
+      await carregar();
+    } catch (e) {
+      alert('Erro na importação: ' + e.message);
+      $('status').textContent = '';
     }
   }
 
