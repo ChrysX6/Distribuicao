@@ -133,7 +133,7 @@
     const sel = $('mes');
     const hoje = new Date();
     const fim = new Date(hoje.getFullYear() + 1, 11, 1);
-    let d = new Date(2026, 9, 1);
+    let d = new Date(2026, 8, 1);
     while (d <= fim) {
       const o = document.createElement('option');
       o.value = `${String(d.getMonth() + 1).padStart(2, '0')}-${d.getFullYear()}`;
